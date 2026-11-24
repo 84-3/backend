@@ -1,5 +1,6 @@
 // Load .env FIRST. Route modules read process.env at import time (e.g. the
-// Turso credentials in routes/api.js), so this must run before they are required.
+// Supabase credentials in lib/supabase.js), so this must run before they are
+// required.
 const { loadEnv } = require("./load-env");
 const envResult = loadEnv();
 

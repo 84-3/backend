@@ -1,6 +1,6 @@
-const GITHUB_OWNER = "84-3";
-const GITHUB_REPO = "nodejs";
-const GITHUB_BRANCH = "main";
+const GITHUB_OWNER = process.env.GITHUB_OWNER || "84-3";
+const GITHUB_REPO = process.env.GITHUB_REPO || "sfxdarei";
+const GITHUB_BRANCH = process.env.GITHUB_BRANCH || "main";
 const API_VERSION = "2022-11-28";
 
 let octokitClassPromise;

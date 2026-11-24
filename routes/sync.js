@@ -1,5 +1,12 @@
 const express = require("express");
-const { createClient } = require("@libsql/client");
+const {
+    select,
+    selectAll,
+    insert,
+    upsert,
+    remove,
+    requireConfiguration
+} = require("../lib/supabase");
 const { getFile } = require("../github");
 
 const router = express.Router();
@@ -8,10 +15,6 @@ const POLL_LIMIT = 250;
 const AUTH_CACHE_MS = 30_000;
 const EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
 
-const TURSO_DATABASE_URL = process.env.TURSO_DATABASE_URL || "";
-const TURSO_AUTH_TOKEN = process.env.TURSO_AUTH_TOKEN || "";
-
-let db = null;
 let initPromise = null;
 let allowedCache = { expiresAt: 0, users: new Set() };
 
@@ -19,137 +22,27 @@ function normalizeUsername(value) {
     return String(value || "").trim().toLowerCase();
 }
 
-function validateTursoConfiguration() {
-    const rawUrl = String(TURSO_DATABASE_URL).trim();
-    const authToken = String(TURSO_AUTH_TOKEN).trim();
-
-    if (!rawUrl) throw new Error("TURSO_DATABASE_URL is not configured.");
-    if (!authToken) throw new Error("TURSO_AUTH_TOKEN is not configured.");
-
-    if (
-        /vercel\.app/i.test(rawUrl) ||
-        /\/(v2\/pipeline|sync(?:\/|$)|state$|changes$|update$|heartbeat$)/i.test(rawUrl)
-    ) {
-        throw new Error(
-            "TURSO_DATABASE_URL points to an app/API endpoint. Use the raw Turso database URL (for example, libsql://<database>-<organization>.turso.io), without /sync or /v2/pipeline."
-        );
-    }
-
-    let parsedUrl;
-    try {
-        const parseableUrl = /^libsql:\/\//i.test(rawUrl)
-            ? "https://" + rawUrl.slice("libsql://".length)
-            : rawUrl;
-        parsedUrl = new URL(parseableUrl);
-    } catch {
-        throw new Error(
-            "TURSO_DATABASE_URL is malformed. Use the URL returned by `turso db show <database> --url`."
-        );
-    }
-
-    if (!["https:", "http:"].includes(parsedUrl.protocol) || !parsedUrl.hostname) {
-        throw new Error("TURSO_DATABASE_URL must use libsql:// or a valid HTTP(S) database URL.");
-    }
-    if (parsedUrl.pathname && parsedUrl.pathname !== "/") {
-        throw new Error("TURSO_DATABASE_URL must not include a path such as /v2/pipeline or /sync.");
-    }
-    if (parsedUrl.search || parsedUrl.hash) {
-        throw new Error("TURSO_DATABASE_URL must not include a query string or fragment.");
-    }
-
-    return { url: rawUrl.replace(/\/+$/, ""), authToken };
-}
-
-function getDatabase() {
-    if (!db) {
-        const config = validateTursoConfiguration();
-        db = createClient({ url: config.url, authToken: config.authToken });
-    }
-    return db;
-}
-
-async function verifyDatabaseConnection(client) {
-    try {
-        await client.execute("SELECT 1 AS turso_connection_ok");
-    } catch (error) {
-        const message = String(error?.message || error);
-        if (/invalid Hrana response/i.test(message)) {
-            throw new Error(
-                "Turso returned an invalid Hrana response. Verify TURSO_DATABASE_URL is the raw database URL (not the Vercel app URL or /v2/pipeline) and TURSO_AUTH_TOKEN belongs to that database. Original error: " + message
-            );
-        }
-        throw new Error("Turso database connection check failed: " + message);
-    }
+function validateSupabaseConfiguration() {
+    // Shared with lib/supabase.js so every route reports the same problem.
+    requireConfiguration();
 }
 
 async function initDatabase() {
     if (!initPromise) {
         initPromise = (async () => {
-            const client = getDatabase();
-            await verifyDatabaseConnection(client);
+            validateSupabaseConfiguration();
 
-            await client.execute(`
-                CREATE TABLE IF NOT EXISTS user_states (
-                    username TEXT PRIMARY KEY,
-                    score_effects TEXT NOT NULL DEFAULT '{}',
-                    next_score_effect TEXT,
-                    level TEXT,
-                    nametag TEXT,
-                    player_card TEXT,
-                    player_cards TEXT NOT NULL DEFAULT '{}',
-                    jersey TEXT,
-                    visual_settings TEXT NOT NULL DEFAULT '{}',
-                    updated_at INTEGER NOT NULL,
-                    last_seen INTEGER NOT NULL
-                )
-            `);
-
-            try {
-                await client.execute(`ALTER TABLE user_states ADD COLUMN next_score_effect TEXT`);
-            } catch (error) {
-                if (!/duplicate column|already exists/i.test(String(error?.message || error))) throw error;
-            }
-
-            try {
-                await client.execute(`ALTER TABLE user_states ADD COLUMN player_cards TEXT NOT NULL DEFAULT '{}'`);
-            } catch (error) {
-                if (!/duplicate column|already exists/i.test(String(error?.message || error))) throw error;
-            }
-
-            try {
-                await client.execute(`ALTER TABLE user_states ADD COLUMN visual_settings TEXT NOT NULL DEFAULT '{}'`);
-            } catch (error) {
-                if (!/duplicate column|already exists/i.test(String(error?.message || error))) throw error;
-            }
-
-            await client.execute(`
-                CREATE TABLE IF NOT EXISTS sync_events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    username TEXT NOT NULL,
-                    type TEXT NOT NULL,
-                    value TEXT,
-                    created_at INTEGER NOT NULL
-                )
-            `);
-            await client.execute(`CREATE INDEX IF NOT EXISTS idx_sync_events_created ON sync_events(created_at, id)`);
-            await client.execute(`CREATE INDEX IF NOT EXISTS idx_sync_events_username ON sync_events(username, id)`);
-
-            await client.execute(`
-                CREATE TABLE IF NOT EXISTS execution_events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    username TEXT NOT NULL,
-                    executor TEXT NOT NULL,
-                    device TEXT NOT NULL,
-                    executed_at INTEGER NOT NULL
-                )
-            `);
-            await client.execute(`CREATE INDEX IF NOT EXISTS idx_execution_events_username ON execution_events(username, executed_at DESC)`);
-            await client.execute(`CREATE INDEX IF NOT EXISTS idx_execution_events_time ON execution_events(executed_at DESC)`);
+            // Probe both tables once. A project missing the schema then fails
+            // here with a readable message instead of on the first player
+            // update, and the result is cached for the process lifetime.
+            await select("user_states", { columns: "username", limit: 1 });
+            await select("sync_events", { columns: "id", limit: 1 });
         })().catch(error => {
             initPromise = null;
             throw error;
         });
     }
+
     return initPromise;
 }
 
@@ -330,29 +223,39 @@ function encodeEvent(row) {
 async function cleanupOldEvents() {
     const cutoff = Date.now() - EVENT_RETENTION_MS;
     try {
-        await getDatabase().execute({
-            sql: `DELETE FROM sync_events WHERE created_at < ?`,
-            args: [cutoff]
-        });
+        await remove("sync_events", { filters: { created_at: `lt.${cutoff}` } });
     } catch (error) {
         console.warn("[Sync] Event cleanup failed:", error.message);
     }
+}
+
+function scopeFilters(req) {
+    // The Roblox client partitions events by place and job. Older callers send
+    // neither, and then the filter is simply absent.
+    const filters = {};
+    const placeId = String(req.body?.place_id || req.query?.place_id || "").trim();
+    const jobId = String(req.body?.job_id || req.query?.job_id || "").trim();
+    if (placeId) filters.place_id = `eq.${placeId}`;
+    if (jobId) filters.job_id = `eq.${jobId}`;
+    return filters;
 }
 
 router.get("/state", requireAuthorized, async (req, res) => {
     try {
         await initDatabase();
         const authorizedUsers = await getAuthorizedUsers();
-        const result = await getDatabase().execute(`
-            SELECT username, score_effects, next_score_effect, level, nametag, visual_settings,
-                   player_card, player_cards, jersey, updated_at, last_seen
-            FROM user_states
-        `);
-        const states = result.rows
+        const rows = await selectAll("user_states", {
+            columns: "username,score_effects,next_score_effect,level,nametag,visual_settings,player_card,player_cards,jersey,updated_at,last_seen"
+        });
+        const states = rows
             .filter(row => authorizedUsers.has(normalizeUsername(row.username)))
             .map(decodeState);
-        const cursorResult = await getDatabase().execute(`SELECT id FROM sync_events ORDER BY id DESC LIMIT 1`);
-        const cursor = cursorResult.rows.length ? String(cursorResult.rows[0].id) : null;
+        const cursorRows = await select("sync_events", {
+            columns: "id",
+            order: "id.desc",
+            limit: 1
+        });
+        const cursor = cursorRows.length ? String(cursorRows[0].id) : null;
         return res.json({ states, cursor });
     } catch (error) {
         console.error("[Sync] GET state:", error);
@@ -365,15 +268,16 @@ router.get("/changes", requireAuthorized, async (req, res) => {
         await initDatabase();
         const authorizedUsers = await getAuthorizedUsers();
         const after = Number.parseInt(String(req.query.after || "0"), 10) || 0;
-        const result = await getDatabase().execute({
-            sql: `SELECT id, username, type, value, created_at
-                  FROM sync_events WHERE id > ? ORDER BY id ASC LIMIT ?`,
-            args: [after, POLL_LIMIT]
+        const rows = await select("sync_events", {
+            columns: "id,username,type,value,created_at",
+            filters: { id: `gt.${after}`, ...scopeFilters(req) },
+            order: "id.asc",
+            limit: POLL_LIMIT
         });
-        const events = result.rows
+        const events = rows
             .filter(row => authorizedUsers.has(normalizeUsername(row.username)))
             .map(encodeEvent);
-        const cursor = result.rows.length ? String(result.rows[result.rows.length - 1].id) : String(after);
+        const cursor = rows.length ? String(rows[rows.length - 1].id) : String(after);
         return res.json({ events, cursor });
     } catch (error) {
         console.error("[Sync] GET changes:", error);
@@ -388,13 +292,11 @@ router.post("/update", requireAuthorized, async (req, res) => {
         const value = sanitizeUpdate(type, req.body?.value);
         const username = req.syncUsername;
         const now = Date.now();
-        const client = getDatabase();
 
-        const stateResult = await client.execute({
-            sql: `SELECT score_effects, next_score_effect, level, nametag,
-                         player_card, player_cards, jersey, visual_settings
-                  FROM user_states WHERE username = ? LIMIT 1`,
-            args: [username]
+        const stateRows = await select("user_states", {
+            columns: "score_effects,next_score_effect,level,nametag,player_card,player_cards,jersey,visual_settings",
+            filters: { username: `eq.${username}` },
+            limit: 1
         });
 
         let scoreEffects = {};
@@ -406,8 +308,8 @@ router.post("/update", requireAuthorized, async (req, res) => {
         let jersey = null;
         let visualSettings = { showOGStyle: false, winstreakEnabled: false, winstreakValue: "" };
 
-        if (stateResult.rows.length) {
-            const row = stateResult.rows[0];
+        if (stateRows.length) {
+            const row = stateRows[0];
             try { scoreEffects = JSON.parse(row.score_effects || "{}"); } catch { scoreEffects = {}; }
             nextScoreEffect = row.next_score_effect || null;
             level = row.level || null;
@@ -450,30 +352,35 @@ router.post("/update", requireAuthorized, async (req, res) => {
             visualSettings = value;
         }
 
-        await client.execute({
-            sql: `INSERT INTO user_states (
-                    username, score_effects, next_score_effect, level, nametag,
-                    player_card, player_cards, jersey, visual_settings, updated_at, last_seen
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                 ON CONFLICT(username) DO UPDATE SET
-                    score_effects = excluded.score_effects,
-                    next_score_effect = excluded.next_score_effect,
-                    level = excluded.level,
-                    nametag = excluded.nametag,
-                    player_card = excluded.player_card,
-                    player_cards = excluded.player_cards,
-                    jersey = excluded.jersey,
-                    visual_settings = excluded.visual_settings,
-                    updated_at = excluded.updated_at,
-                    last_seen = excluded.last_seen`,
-            args: [username, JSON.stringify(scoreEffects), nextScoreEffect, level, nametag,
-                playerCard, JSON.stringify(playerCards), jersey, JSON.stringify(visualSettings), now, now]
-        });
+        await upsert("user_states", {
+            username,
+            score_effects: JSON.stringify(scoreEffects),
+            next_score_effect: nextScoreEffect,
+            level,
+            nametag,
+            player_card: playerCard,
+            player_cards: JSON.stringify(playerCards),
+            jersey,
+            visual_settings: JSON.stringify(visualSettings),
+            updated_at: now,
+            last_seen: now
+        }, { onConflict: "username" });
 
-        await client.execute({
-            sql: `INSERT INTO sync_events (username, type, value, created_at) VALUES (?, ?, ?, ?)`,
-            args: [username, type, ["scoreEffects", "playerCards", "visualSettings"].includes(type) ? JSON.stringify(value) : value, now]
-        });
+        const eventRow = {
+            username,
+            type,
+            value: ["scoreEffects", "playerCards", "visualSettings"].includes(type)
+                ? JSON.stringify(value)
+                : value,
+            created_at: now
+        };
+
+        const placeId = String(req.body?.place_id || "").trim();
+        const jobId = String(req.body?.job_id || "").trim();
+        if (placeId) eventRow.place_id = placeId;
+        if (jobId) eventRow.job_id = jobId;
+
+        await insert("sync_events", eventRow);
 
         if (Math.random() < 0.03) void cleanupOldEvents();
         return res.json({ success: true });
@@ -487,12 +394,42 @@ router.post("/heartbeat", requireAuthorized, async (req, res) => {
     try {
         await initDatabase();
         const now = Date.now();
-        await getDatabase().execute({
-            sql: `INSERT INTO user_states (username, score_effects, next_score_effect, updated_at, last_seen)
-                  VALUES (?, '{}', NULL, ?, ?)
-                  ON CONFLICT(username) DO UPDATE SET last_seen = excluded.last_seen`,
-            args: [req.syncUsername, now, now]
-        });
+
+        // Only last_seen is meant to move on an existing row. PostgREST merges
+        // exactly the columns sent, so a minimal row is the closest match to
+        // the old "ON CONFLICT DO UPDATE SET last_seen" statement.
+        try {
+            await upsert("user_states", {
+                username: req.syncUsername,
+                last_seen: now
+            }, { onConflict: "username" });
+        } catch (error) {
+            if (!/null value|not-null/i.test(String(error?.message))) throw error;
+
+            // Older schema without column defaults: send a full row instead.
+            // The upsert then also resets the shared payload, so fall back to a
+            // targeted insert only when the row is genuinely new.
+            const existing = await select("user_states", {
+                columns: "username",
+                filters: { username: `eq.${req.syncUsername}` },
+                limit: 1
+            });
+
+            if (existing.length === 0) {
+                await insert("user_states", {
+                    username: req.syncUsername,
+                    score_effects: "{}",
+                    next_score_effect: null,
+                    player_card: null,
+                    player_cards: "{}",
+                    jersey: null,
+                    visual_settings: "{}",
+                    updated_at: now,
+                    last_seen: now
+                });
+            }
+        }
+
         return res.json({ success: true });
     } catch (error) {
         console.error("[Sync] POST heartbeat:", error);
@@ -508,9 +445,11 @@ router.post("/execution", requireAuthorized, async (req, res) => {
         if (!executor || !device) {
             return res.status(400).json({ error: "Executor and device are required." });
         }
-        await getDatabase().execute({
-            sql: `INSERT INTO execution_events (username, executor, device, executed_at) VALUES (?, ?, ?, ?)`,
-            args: [req.syncUsername, executor, device, Date.now()]
+        await insert("execution_events", {
+            username: req.syncUsername,
+            executor,
+            device,
+            executed_at: Date.now()
         });
         return res.json({ success: true });
     } catch (error) {

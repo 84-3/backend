@@ -1,12 +1,14 @@
 {
-  "name": "sfxdarei-railway-manager",
-  "version": "1.2.0",
+  "name": "sfxdarei-manager",
+  "version": "2.0.0",
   "description": "SFXDarei Roblox script distribution and management dashboard.",
   "main": "app.js",
   "author": "alphasec",
   "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
-    "@libsql/client": "^0.15.15",
     "express": "^4.19.2",
     "cookie-session": "^2.1.0",
     "octokit": "^5.0.5"

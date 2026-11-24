@@ -7,5 +7,5 @@
 [build.environment]
   # DASHBOARD_USER matches the project's brand name and PORT is a plain port
   # number, so the scanner flags ordinary text. Neither is a secret.
-  # Real secrets (GITHUB_TOKEN, TURSO_*, DASHBOARD_PASSWORD) stay scanned.
+  # Real secrets (GITHUB_TOKEN, SUPABASE_*, DASHBOARD_PASSWORD) stay scanned.
   SECRETS_SCAN_OMIT_KEYS = "DASHBOARD_USER,PORT"

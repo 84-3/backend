@@ -23,7 +23,7 @@ A web-based dashboard for managing the SFXDarei Roblox script distribution syste
 
 ## Overview
 
-SFXDarei Manager is an administrative dashboard for a Roblox script distribution system. It uses GitHub as the source of truth for the authorized-user list and the distributed Lua script, while Turso stores execution analytics.
+SFXDarei Manager is an administrative dashboard for a Roblox script distribution system. It uses GitHub as the source of truth for the authorized-user list and the distributed Lua script, while Supabase stores execution analytics and the shared spoof state.
 
 The dashboard provides a central interface for maintaining authorized usernames, updating the distributed script, monitoring recent repository activity, and reviewing execution statistics.
 
@@ -59,7 +59,7 @@ The application is built with Node.js and Express and can be deployed to Vercel.
 
 ### Execution Analytics
 
-* Store script execution events in Turso.
+* Store script execution events in Supabase.
 * Count total executions.
 * Group executions by executor.
 * Group executions by device.
@@ -78,7 +78,7 @@ The application is built with Node.js and Express and can be deployed to Vercel.
 * Express application suitable for serverless deployment.
 * Vercel routing configuration.
 * Environment-based credentials and configuration.
-* GitHub and Turso integrations without requiring a local database file for analytics.
+* GitHub and Supabase integrations without requiring a local database file for analytics.
 
 ## Technology Stack
 
@@ -88,8 +88,8 @@ The application is built with Node.js and Express and can be deployed to Vercel.
 | Express.js            | HTTP server and API routing          |
 | Octokit               | GitHub API integration               |
 | GitHub                | Script and authorization storage     |
-| Turso / libSQL        | Execution analytics database         |
-| `@libsql/client`      | Database connectivity                |
+| Supabase (Postgres)   | Analytics and shared sync state      |
+| Supabase REST (PostgREST) | Database connectivity (`fetch`)  |
 | `cookie-session`      | Signed-cookie session authentication |
 | HTML, CSS, JavaScript | Dashboard interface                  |
 | Vercel                | Hosting and serverless deployment    |
@@ -106,12 +106,18 @@ sfxdarei-manager/
 ├── package-lock.json
 ├── vercel.json
 │
+├── lib/
+│   └── supabase.js
+│
 ├── routes/
 │   ├── index.js
 │   ├── api.js
 │   ├── auth.js
 │   ├── loader.js
 │   └── sync.js
+│
+├── supabase/
+│   └── schema.sql
 │
 ├── public/
 │   ├── index.html
@@ -152,14 +158,18 @@ The application uses Octokit to read files, update their contents, and retrieve 
 Repository configuration:
 
 * Owner: `84-3`
-* Repository: `nodejs`
+* Repository: `sfxdarei`
 * Branch: `main`
 * Authorization file: `data/users.json`
 * Script file: `script/script.lua`
 
-### 3. Turso analytics
+The owner, repository, and branch can be overridden with `GITHUB_OWNER`, `GITHUB_REPO`, and `GITHUB_BRANCH`.
 
-Turso stores execution events in the `execution_events` table. The dashboard queries these records to calculate execution statistics.
+### 3. Supabase database
+
+Supabase stores execution events in `execution_events` and the shared spoof state in `user_states` and `sync_events`. The dashboard reads analytics through the Supabase REST API using `lib/supabase.js`, so there is no database driver dependency and no local database file.
+
+The Roblox client writes to the same project, which means the dashboard and the in-game sync view one source of truth.
 
 ### 4. Roblox integration
 
@@ -169,10 +179,10 @@ The loader retrieves the Lua script, while the authorization endpoint checks a s
 
 * A GitHub account with access to the script repository.
 * A GitHub personal access token with the required repository permissions.
-* A Turso database and authentication token.
+* A Supabase project with the schema in `supabase/schema.sql` applied.
 * A Vercel account for deployment.
 * The environment variables listed below.
-* Node.js for local development, if desired.
+* Node.js 18 or newer for local development, if desired.
 
 ## Configuration
 
@@ -184,15 +194,19 @@ Configure the following environment variables in Vercel under **Project Settings
 | `DASHBOARD_USER`     | Yes                                     | Username used to log in to the dashboard              |
 | `DASHBOARD_PASSWORD` | Yes                                     | Password used to log in to the dashboard              |
 | `SESSION_SECRET`     | Yes in production                       | Secret used to sign session cookies                   |
-| `TURSO_DATABASE_URL` | Yes for analytics                       | URL of the Turso database                             |
-| `TURSO_AUTH_TOKEN`   | Required for authenticated Turso access | Database authentication token                         |
+| `SUPABASE_URL`       | Yes for analytics and `/sync`            | Project URL, `https://<project-ref>.supabase.co`      |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes for writes                   | Server-only key; bypasses row level security          |
+| `SUPABASE_ANON_KEY`  | Fallback only                           | Used when the service role key is absent              |
+| `GITHUB_OWNER`       | No                                      | Defaults to `84-3`                                    |
+| `GITHUB_REPO`        | No                                      | Defaults to `sfxdarei`                                |
+| `GITHUB_BRANCH`      | No                                      | Defaults to `main`                                    |
 | `NODE_ENV`           | Recommended                             | Set to `production` in production deployments         |
 
 ### GitHub token
 
 Create a token with the minimum permissions needed to read repository contents and write changes to the target repository.
 
-For a fine-grained personal access token, grant access to the `84-3/nodejs` repository and enable the necessary Contents permissions.
+For a fine-grained personal access token, grant access to the `84-3/sfxdarei` repository and enable the necessary Contents permissions.
 
 Store the token in `GITHUB_TOKEN`. Never embed it in frontend JavaScript or commit it to the repository.
 
@@ -208,11 +222,13 @@ Set the generated value as `SESSION_SECRET` in Vercel.
 
 Do not use a public or predictable secret in production.
 
-### Turso configuration
+### Supabase configuration
 
-Set `TURSO_DATABASE_URL` to the database URL supplied by Turso and `TURSO_AUTH_TOKEN` to its corresponding authentication token.
+Set `SUPABASE_URL` to the project URL and `SUPABASE_SERVICE_ROLE_KEY` to the service role key, both found under **Project Settings → API**.
 
-The application creates the analytics table and its indexes when analytics are accessed, provided the configured database credentials have permission to create them.
+Then paste `supabase/schema.sql` into the Supabase SQL editor and run it once. The API cannot create tables itself: it talks to PostgREST, which has no DDL, and a missing table is reported as an explicit error instead of being created on the first request.
+
+The service role key bypasses row level security, so the dashboard works whether or not policies exist for the Roblox client. Keep it server-side: it is never sent to the browser.
 
 After changing environment variables, redeploy the application so the deployment receives the new configuration.
 
@@ -290,7 +306,7 @@ For Vercel, `app.js` should not start a separate persistent HTTP listener. Local
 * [ ] `app.js` exports the Express application.
 * [ ] Required environment variables are configured.
 * [ ] GitHub token permissions are sufficient.
-* [ ] Turso credentials are valid.
+* [ ] Supabase URL and key are valid.
 * [ ] The latest deployment completed successfully.
 * [ ] `/api/healthcheck` returns JSON.
 * [ ] Login and authenticated API requests work.
@@ -315,7 +331,7 @@ If the submitted script is identical to the current version, the backend can ret
 
 ### Analytics
 
-Displays aggregated execution data from Turso, including:
+Displays aggregated execution data from Supabase, including:
 
 * Total recorded executions.
 * Execution counts by executor.
@@ -444,7 +460,7 @@ Example response:
     "sha": "example-commit-sha",
     "message": "Update script",
     "date": "2026-10-10T12:00:00.000Z",
-    "url": "https://github.com/84-3/nodejs/commit/example-commit-sha"
+    "url": "https://github.com/84-3/sfxdarei/commit/example-commit-sha"
   },
   "localUsers": 2,
   "warnings": []
@@ -485,7 +501,7 @@ Example response:
 }
 ```
 
-The values are illustrative. The actual response depends on the records in Turso and the current authorized-user list.
+The values are illustrative. The actual response depends on the records in Supabase and the current authorized-user list. At most 5000 of the newest execution rows are read per request.
 
 ### Individual user analytics
 
@@ -546,23 +562,20 @@ The safe-update workflow should re-read the current file and retry suitable conf
 
 ## Analytics and Database
 
-The application uses Turso, a hosted libSQL database, to persist execution events.
+The application uses Supabase (hosted Postgres, reached through PostgREST) to persist execution events and the shared spoof state.
 
 ### Database schema
 
-The analytics table is created by the backend when needed:
+The schema lives in `supabase/schema.sql` and is applied once through the Supabase SQL editor. It creates four tables:
 
-```sql
-CREATE TABLE IF NOT EXISTS execution_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL,
-    executor TEXT NOT NULL,
-    device TEXT NOT NULL,
-    executed_at INTEGER NOT NULL
-);
-```
+| Table               | Purpose                                     |
+| ------------------- | ------------------------------------------- |
+| `user_states`       | Latest published look per player            |
+| `sync_events`       | Append-only change feed read by clients     |
+| `active_sessions`   | Which player is currently in which job      |
+| `execution_events`  | Analytics rows                              |
 
-Indexes are created for username/time and time-based queries.
+The Roblox client keeps its own retention triggers and RPC functions on top of these tables; the dashboard does not modify them.
 
 ### Event fields
 
@@ -572,9 +585,9 @@ Indexes are created for username/time and time-based queries.
 | `username`    | Username associated with the execution         |
 | `executor`    | Executor reported by the integration           |
 | `device`      | Device or platform reported by the integration |
-| `executed_at` | Execution timestamp represented as an integer  |
+| `executed_at` | Execution timestamp in milliseconds            |
 
-The precise timestamp unit should match the code that records the event and the code that formats it for display.
+Every epoch column (`executed_at`, `updated_at`, `last_seen`, `created_at`) stores Unix milliseconds, the same unit the Roblox client writes.
 
 ### Authorization filtering
 
@@ -684,7 +697,7 @@ Check:
 * `GITHUB_TOKEN` is configured.
 * The token can read repository contents.
 * The token has permission to update repository contents.
-* `84-3/nodejs` exists and the `main` branch is correct.
+* `84-3/sfxdarei` exists and the `main` branch is correct.
 * `data/users.json` and `script/script.lua` exist.
 * Vercel function logs for GitHub API errors.
 
@@ -700,10 +713,10 @@ Check GitHub API permissions, repository availability, rate limits, and Vercel l
 
 Check:
 
-* `TURSO_DATABASE_URL` is valid.
-* `TURSO_AUTH_TOKEN` is configured when required.
-* The database is reachable.
-* The database credentials allow the required table and index creation.
+* `SUPABASE_URL` is the project root (`https://<project-ref>.supabase.co`), not a REST endpoint.
+* `SUPABASE_SERVICE_ROLE_KEY` is configured.
+* `supabase/schema.sql` has been run, so `execution_events` exists.
+* The project is not paused (Supabase pauses free projects after prolonged inactivity).
 * The event table contains records in the expected format.
 * The analytics endpoint is receiving an authenticated request.
 

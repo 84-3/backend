@@ -1,5 +1,5 @@
 const express = require("express");
-const { createClient } = require("@libsql/client");
+const { select, isConfigured, requireConfiguration } = require("../lib/supabase");
 
 const {
     getFile,
@@ -13,25 +13,9 @@ const router = express.Router();
 const USERS_PATH = "data/users.json";
 const SCRIPT_PATH = "script/script.lua";
 
-const TURSO_DATABASE_URL = process.env.TURSO_DATABASE_URL || "";
-const TURSO_AUTH_TOKEN = process.env.TURSO_AUTH_TOKEN || "";
-
-let analyticsDb = null;
-
-function getAnalyticsDatabase() {
-    if (!TURSO_DATABASE_URL) {
-        throw new Error("TURSO_DATABASE_URL is not configured.");
-    }
-
-    if (!analyticsDb) {
-        analyticsDb = createClient({
-            url: TURSO_DATABASE_URL,
-            authToken: TURSO_AUTH_TOKEN || undefined
-        });
-    }
-
-    return analyticsDb;
-}
+// Bounds the analytics payload. The dashboard only renders aggregate counters,
+// so pulling the entire table on every refresh is wasted egress.
+const ANALYTICS_ROW_LIMIT = 5000;
 
 function requireDashboardAuth(req, res, next) {
     if (req.session && req.session.authenticated) return next();
@@ -42,6 +26,7 @@ router.get("/healthcheck", (req, res) => {
     return res.status(200).json({
         status: "ok",
         service: "SFXDarei Manager",
+        database: isConfigured() ? "configured" : "not-configured",
         timestamp: new Date().toISOString()
     });
 });
@@ -304,27 +289,21 @@ router.get("/status", async (req, res) => {
 });
 
 async function ensureAnalyticsTable() {
-    const db = getAnalyticsDatabase();
+    // Table creation lives in supabase/schema.sql; PostgREST cannot run DDL.
+    // Probing here turns a missing table into a readable error instead of a
+    // generic failure on the first analytics click.
+    requireConfiguration();
 
-    await db.execute(`
-        CREATE TABLE IF NOT EXISTS execution_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL,
-            executor TEXT NOT NULL,
-            device TEXT NOT NULL,
-            executed_at INTEGER NOT NULL
-        )
-    `);
-
-    await db.execute(`
-        CREATE INDEX IF NOT EXISTS idx_execution_events_username
-        ON execution_events(username, executed_at DESC)
-    `);
-
-    await db.execute(`
-        CREATE INDEX IF NOT EXISTS idx_execution_events_time
-        ON execution_events(executed_at DESC)
-    `);
+    try {
+        await select("execution_events", { columns: "id", limit: 1 });
+    } catch (error) {
+        if (Number(error?.status) === 404 || /does not exist|schema cache/i.test(String(error?.message))) {
+            throw new Error(
+                "execution_events is missing. Run supabase/schema.sql in the Supabase SQL editor."
+            );
+        }
+        throw error;
+    }
 }
 
 router.get("/analytics", async (req, res) => {
@@ -334,15 +313,11 @@ router.get("/analytics", async (req, res) => {
         const usersFile = await getFile(USERS_PATH);
         const authorizedUsers = parseUsers(usersFile.content);
 
-        const result = await getAnalyticsDatabase().execute(`
-            SELECT
-                username,
-                executor,
-                device,
-                executed_at
-            FROM execution_events
-            ORDER BY executed_at DESC
-        `);
+        const rows = await select("execution_events", {
+            columns: "username,executor,device,executed_at",
+            order: "executed_at.desc",
+            limit: ANALYTICS_ROW_LIMIT
+        });
 
         const authorizedSet = new Set(
             authorizedUsers.map(username =>
@@ -350,8 +325,6 @@ router.get("/analytics", async (req, res) => {
             )
         );
 
-        const rows = Array.isArray(result.rows) ? result.rows : [];
-        
         const executions = rows
             .filter(row =>
                 authorizedSet.has(String(row.username ?? "").trim().toLowerCase())
@@ -426,26 +399,24 @@ router.get("/analytics/:username", async (req, res) => {
             });
         }
 
-        const result = await getAnalyticsDatabase().execute({
-            sql: `
-                SELECT
-                    executor,
-                    device,
-                    executed_at
-                FROM execution_events
-                WHERE LOWER(username) = LOWER(?)
-                ORDER BY executed_at DESC
-            `,
-            args: [authorizedUsername]
+        const rows = await select("execution_events", {
+            columns: "username,executor,device,executed_at",
+            filters: { username: `ilike.${authorizedUsername}` },
+            order: "executed_at.desc",
+            limit: ANALYTICS_ROW_LIMIT
         });
+
+        const wanted = authorizedUsername.trim().toLowerCase();
 
         return res.json({
             username: authorizedUsername,
-            executions: result.rows.map(row => ({
-                executor: String(row.executor),
-                device: String(row.device),
-                executedAt: Number(row.executed_at)
-            }))
+            executions: rows
+                .filter(row => String(row.username ?? "").trim().toLowerCase() === wanted)
+                .map(row => ({
+                    executor: String(row.executor),
+                    device: String(row.device),
+                    executedAt: Number(row.executed_at)
+                }))
         });
     } catch (error) {
         console.error("[API] GET user analytics:", error);

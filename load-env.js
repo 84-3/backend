@@ -4,7 +4,7 @@
  * Zero-dependency .env loader.
  *
  * Why this exists:
- *   app.js reads configuration (DASHBOARD_USER, DASHBOARD_PASSWORD, TURSO_*,
+ *   app.js reads configuration (DASHBOARD_USER, DASHBOARD_PASSWORD, SUPABASE_*,
  *   GITHUB_TOKEN, ...) from process.env, but nothing ever loaded the local
  *   .env file. Without it, DASHBOARD_USER / DASHBOARD_PASSWORD are undefined
  *   and every login attempt is rejected — the app appears "stuck" on /login.
