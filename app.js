@@ -54,7 +54,7 @@ app.use(express.urlencoded({
 app.use(express.static(path.join(__dirname, "public")));
 
 app.use(cookieSession({
-    name: "sfxdarei_session",
+    name: "sh_session",
     keys: [process.env.SESSION_SECRET || "dev-only-change-this-secret"],
     maxAge: 24 * 60 * 60 * 1000,
     httpOnly: true,

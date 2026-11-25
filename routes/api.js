@@ -25,7 +25,7 @@ function requireDashboardAuth(req, res, next) {
 router.get("/healthcheck", (req, res) => {
     return res.status(200).json({
         status: "ok",
-        service: "SFXDarei Manager",
+        service: "Script Hub",
         database: isConfigured() ? "configured" : "not-configured",
         timestamp: new Date().toISOString()
     });

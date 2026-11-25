@@ -1,10 +1,11 @@
 {
-  "name": "sfxdarei-manager",
-  "version": "2.0.0",
-  "description": "SFXDarei Roblox script distribution and management dashboard.",
+  "name": "script-hub",
+  "version": "2.1.0",
+  "description": "Administrative dashboard for distributing a Lua script and its authorized-user list from a Git repository.",
   "main": "app.js",
-  "author": "alphasec",
+  "author": "project-maintainer",
   "license": "MIT",
+  "private": true,
   "engines": {
     "node": ">=18"
   },

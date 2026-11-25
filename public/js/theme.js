@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SFXDarei — theme.js
+   Script Hub — theme.js
    Light/dark theme controller. Shared by every view.
 
    The initial theme is applied by a tiny inline snippet in each document's
@@ -9,7 +9,7 @@
 (function () {
     "use strict";
 
-    var STORAGE_KEY = "sfxdarei-theme";
+    var STORAGE_KEY = "sh-theme";
     var root = document.documentElement;
     var media = window.matchMedia("(prefers-color-scheme: light)");
 

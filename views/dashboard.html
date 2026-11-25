@@ -8,12 +8,12 @@
     <script>
         (function () {
             try {
-                var saved = localStorage.getItem("sfxdarei-theme");
+                var saved = localStorage.getItem("sh-theme");
                 document.documentElement.setAttribute("data-theme", saved === "light" ? "light" : "dark");
             } catch (e) { /* keep the dark default */ }
         })();
     </script>
-    <title>SFXDarei Manager</title>
+    <title>Script Hub</title>
     <link rel="stylesheet" href="/css/theme.css">
     <link rel="stylesheet" href="/css/dashboard.css">
 </head>
@@ -27,7 +27,7 @@
                 <div class="brand">
                     <span class="brand-mark" aria-hidden="true">S</span>
                     <span class="brand-text">
-                        <strong>SFXDarei</strong>
+                        <strong>Script Hub</strong>
                         <span>Manager</span>
                     </span>
                 </div>
@@ -147,8 +147,8 @@
                             <span class="stat-foot">Deployment branch</span>
                         </article>
                         <article class="stat glass">
-                            <span class="stat-label">Repository</span>
-                            <strong class="stat-value">84-3/sfxdarei</strong>
+                            <span class="stat-label">Script source</span>
+                            <strong class="stat-value">GitHub</strong>
                             <span class="stat-foot">Content source on GitHub</span>
                         </article>
                     </div>
@@ -278,7 +278,7 @@
             </main>
 
             <footer class="app-footer">
-                SFXDarei Manager · content synced from GitHub
+                Script Hub · content synced from GitHub
             </footer>
         </div>
     </div>

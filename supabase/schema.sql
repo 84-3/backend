@@ -1,5 +1,5 @@
 -- ============================================================
---  SFXDarei - Supabase schema for the dashboard API
+--  Script Hub - Supabase schema for the dashboard API
 --
 --  Run this once in the Supabase SQL editor (Project -> SQL Editor).
 --  The API cannot create tables itself: it talks to PostgREST, which has no DDL.
@@ -115,8 +115,7 @@ analyze public.execution_events;
 --
 --  The dashboard uses SUPABASE_SERVICE_ROLE_KEY, which bypasses row level
 --  security, so no policy is required for it. The Roblox client reaches these
---  tables through the existing sfxdarei_sync_write / sfxdarei_sync_heartbeat
---  RPCs and the anon read grants.
+--  tables through its own sync RPC functions and the anon read grants.
 --
 --  Do not run `alter table ... enable row level security` here without adding
 --  policies first: it would cut the client off mid-session.

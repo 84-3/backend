@@ -1,11 +1,26 @@
-const GITHUB_OWNER = process.env.GITHUB_OWNER || "84-3";
-const GITHUB_REPO = process.env.GITHUB_REPO || "sfxdarei";
-const GITHUB_BRANCH = process.env.GITHUB_BRANCH || "main";
+// Repository coordinates are configuration, never source. Committing the real
+// owner and repository here would expose the content repository from a public
+// dashboard deployment, so both must come from the environment.
+const GITHUB_OWNER = String(process.env.GITHUB_OWNER || "").trim();
+const GITHUB_REPO = String(process.env.GITHUB_REPO || "").trim();
+const GITHUB_BRANCH = String(process.env.GITHUB_BRANCH || "main").trim() || "main";
 const API_VERSION = "2022-11-28";
 
 let octokitClassPromise;
 
+function requireRepositoryConfiguration() {
+    if (!GITHUB_OWNER || !GITHUB_REPO) {
+        throw new Error(
+            "GITHUB_OWNER and GITHUB_REPO are not configured. Set both to the account and repository that hold data/users.json and script/script.lua."
+        );
+    }
+
+    return { owner: GITHUB_OWNER, repo: GITHUB_REPO, branch: GITHUB_BRANCH };
+}
+
 async function getClient() {
+    requireRepositoryConfiguration();
+
     const token = process.env.GITHUB_TOKEN;
 
     if (!token) {
@@ -86,7 +101,7 @@ async function fetchRawFile(url, token) {
             headers: {
                 Authorization: `Bearer ${token}`,
                 Accept: "application/vnd.github.raw",
-                "User-Agent": "SFXDarei-Manager",
+                "User-Agent": "Script-Hub",
                 "Cache-Control": "no-cache"
             },
             cache: "no-store"
