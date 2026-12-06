@@ -1,6 +1,6 @@
-# SFXDarei Manager
+# Backend Manager
 
-A web-based dashboard for managing the SFXDarei Roblox script distribution system. It provides authorized-user management, Roblox Lua script updates, execution analytics, and a protected administrative interface.
+A web-based dashboard for managing the Backend Roblox script distribution system. It provides authorized-user management, Roblox Lua script updates, execution analytics, and a protected administrative interface.
 
 ## Table of Contents
 
@@ -23,7 +23,7 @@ A web-based dashboard for managing the SFXDarei Roblox script distribution syste
 
 ## Overview
 
-SFXDarei Manager is an administrative dashboard for a Roblox script distribution system. It uses GitHub as the source of truth for the authorized-user list and the distributed Lua script, while Supabase stores execution analytics and the shared spoof state.
+Backend Manager is an administrative dashboard for a Roblox script distribution system. It uses GitHub as the source of truth for the authorized-user list and the distributed Lua script, while Supabase stores execution analytics and the shared spoof state.
 
 The dashboard provides a central interface for maintaining authorized usernames, updating the distributed script, monitoring recent repository activity, and reviewing execution statistics.
 
@@ -99,7 +99,7 @@ The application is built with Node.js and Express and can be deployed to Vercel.
 The following is the expected organization of the main application files. Individual frontend assets and supporting files may vary.
 
 ```text
-sfxdarei-manager/
+backend-manager/
 ├── app.js
 ├── github.js
 ├── package.json
@@ -158,7 +158,7 @@ The application uses Octokit to read files, update their contents, and retrieve 
 Repository configuration:
 
 * Owner: `84-3`
-* Repository: `sfxdarei`
+* Repository: `backend`
 * Branch: `main`
 * Authorization file: `data/users.json`
 * Script file: `script/script.lua`
@@ -198,7 +198,7 @@ Configure the following environment variables in Vercel under **Project Settings
 | `SUPABASE_SERVICE_ROLE_KEY` | Yes for writes                   | Server-only key; bypasses row level security          |
 | `SUPABASE_ANON_KEY`  | Fallback only                           | Used when the service role key is absent              |
 | `GITHUB_OWNER`       | No                                      | Defaults to `84-3`                                    |
-| `GITHUB_REPO`        | No                                      | Defaults to `sfxdarei`                                |
+| `GITHUB_REPO`        | No                                      | Defaults to `backend`                                |
 | `GITHUB_BRANCH`      | No                                      | Defaults to `main`                                    |
 | `NODE_ENV`           | Recommended                             | Set to `production` in production deployments         |
 
@@ -206,7 +206,7 @@ Configure the following environment variables in Vercel under **Project Settings
 
 Create a token with the minimum permissions needed to read repository contents and write changes to the target repository.
 
-For a fine-grained personal access token, grant access to the `84-3/sfxdarei` repository and enable the necessary Contents permissions.
+For a fine-grained personal access token, grant access to the `84-3/backend` repository and enable the necessary Contents permissions.
 
 Store the token in `GITHUB_TOKEN`. Never embed it in frontend JavaScript or commit it to the repository.
 
@@ -358,7 +358,7 @@ Example response:
 ```json
 {
   "status": "ok",
-  "service": "SFXDarei Manager",
+  "service": "Backend Manager",
   "timestamp": "2026-10-10T12:00:00.000Z"
 }
 ```
@@ -460,7 +460,7 @@ Example response:
     "sha": "example-commit-sha",
     "message": "Update script",
     "date": "2026-10-10T12:00:00.000Z",
-    "url": "https://github.com/84-3/sfxdarei/commit/example-commit-sha"
+    "url": "https://github.com/84-3/backend/commit/example-commit-sha"
   },
   "localUsers": 2,
   "warnings": []
@@ -697,7 +697,7 @@ Check:
 * `GITHUB_TOKEN` is configured.
 * The token can read repository contents.
 * The token has permission to update repository contents.
-* `84-3/sfxdarei` exists and the `main` branch is correct.
+* `84-3/backend` exists and the `main` branch is correct.
 * `data/users.json` and `script/script.lua` exist.
 * Vercel function logs for GitHub API errors.
 
@@ -734,4 +734,4 @@ If a separate `LICENSE` file is included in the repository, that file should con
 
 ---
 
-**SFXDarei Manager** — centralized Roblox script distribution, authorization management, and execution analytics.
+**Backend Manager** — centralized Roblox script distribution, authorization management, and execution analytics.
